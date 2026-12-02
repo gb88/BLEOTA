@@ -7,6 +7,10 @@
 // BLEDevice.h.
 #if defined(BLEOTA_USE_NIMBLE)
 
+#if __has_include(<NimBLECppVersion.h>)
+#include <NimBLECppVersion.h>
+#endif
+
 class NimBLErecvFWCallback : public NimBLECharacteristicCallbacks {
 public:
   NimBLEOTAClass* _ota = nullptr;
@@ -132,9 +136,12 @@ void NimBLEOTAClass::init(void) {
     _pManufacturerchar->setValue(_manufacturer.c_str());
   }
 
+#if !defined(NIMBLE_CPP_VERSION) || NIMBLE_CPP_VERSION < 0x020400
+  // NimBLE-Arduino before 2.4 requires explicit service registration.
   _pBLEOTAService->start();
   if (hasDIS)
     _pDISService->start();
+#endif
 }
 
 void NimBLEOTAClass::sendCommandAnswer(uint16_t command_id, uint16_t status) {

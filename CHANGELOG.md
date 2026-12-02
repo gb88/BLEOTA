@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.8 — 2026-12-02
+
+### Fixed
+- Avoided deprecated service-start calls on NimBLE-Arduino >=2.4.
+
 ## 1.0.6 — 2026-04-21
 
 BLEOTA 1.0.6 automatically picks the right BLE backend depending on the
