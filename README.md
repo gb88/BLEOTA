@@ -1,5 +1,5 @@
 <!--
-  BLEOTA — README (v1.0.6)
+  BLEOTA — README (v1.0.7)
   Repository: https://github.com/gb88/BLEOTA
   License: AGPL-3.0
 -->
@@ -154,7 +154,7 @@ This sketch runs unchanged on classic ESP32, S2, S3, C3, C6 and H2 — and acros
 - **Arduino IDE** → *Tools → Manage Libraries…* → search **BLEOTA** → Install.
 - **PlatformIO** — add to `platformio.ini`:
   ```ini
-  lib_deps = gb88/BLEOTA @ ^1.0.6
+  lib_deps = gb88/BLEOTA @ ^1.0.7
   ```
 - Or clone the repository into your `libraries/` folder.
 
