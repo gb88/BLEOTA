@@ -3,8 +3,13 @@
 
 #include "Arduino.h"
 #include "flashz.hpp"
+#include <esp_arduino_version.h>
 #include "mbedtls/pk.h"
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(4, 0, 0)
+#include "psa/crypto.h"
+#else
 #include "mbedtls/sha256.h"
+#endif
 
 
 #define BLE_OTA_SERVICE_UUID "00008018-0000-1000-8000-00805f9b34fb"
@@ -64,6 +69,9 @@ public:
 class BLEOTABase {
 public:
   BLEOTABase();
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(4, 0, 0)
+  virtual ~BLEOTABase();
+#endif
   bool setKey(const char * key, uint32_t len);
   void setModel(String model);
   void setSerialNumber(String serial_num);
@@ -96,7 +104,11 @@ private:
   uint16_t _block_size;
   uint16_t _block_crc;
   /* secure */
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(4, 0, 0)
+  psa_hash_operation_t _sha256_ctx = PSA_HASH_OPERATION_INIT;
+#else
   mbedtls_sha256_context _sha256_ctx;
+#endif
   mbedtls_pk_context _pk_context;
   uint8_t _hash[32];
   const char * _key;
@@ -104,9 +116,10 @@ private:
   uint16_t _signature_index;
   
   
-  void hashBegin(void); 
-  void hashAdd(const void *data, uint32_t len);
-  void hashEnd(void);
+  bool hashBegin(void);
+  bool hashAdd(const void *data, uint32_t len);
+  bool hashEnd(void);
+  void hashAbort(void);
   bool signatureVerify(void);
   uint16_t getSignatureLen(void);
   
