@@ -3,6 +3,12 @@
 BLEOTABase::BLEOTABase() {
 }
 
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(4, 0, 0)
+BLEOTABase::~BLEOTABase() {
+  hashAbort();
+}
+#endif
+
 void BLEOTABase::setModel(String model) {
   _model = model;
 }
@@ -39,6 +45,7 @@ bool BLEOTABase::isRunning(void) {
 }
 void BLEOTABase::abort(void) {
   _done = false;
+  hashAbort();
   FlashZ::getInstance().abortz();
 }
 
@@ -88,7 +95,11 @@ void BLEOTABase::CommandHandler(uint8_t* data, uint16_t len) {
 	  _signature_index = 0;
 	  if(_secure)
 	  {
-		hashBegin();
+		if(!hashBegin()) {
+		  sendCommandAnswer(START_OTA, SIGN_ERROR);
+		  deferCallback(invokeAfterAbortCallback);
+		  return;
+		}
 		memset(_signature,0,sizeof(_signature));
 	  }
 	  sendCommandAnswer(START_OTA, ACK);
@@ -116,7 +127,11 @@ void BLEOTABase::CommandHandler(uint8_t* data, uint16_t len) {
       _mode_z = false;
 	  if(_secure)
 	  {
-			hashBegin();
+			if(!hashBegin()) {
+			  sendCommandAnswer(START_SPIFFS, SIGN_ERROR);
+			  deferCallback(invokeAfterAbortCallback);
+			  return;
+			}
 			memset(_signature,0,sizeof(_signature));
 	  }
       _file_written = 0;
@@ -130,9 +145,9 @@ void BLEOTABase::CommandHandler(uint8_t* data, uint16_t len) {
       }
 	  if(_secure)
 	  {
-	    hashEnd();
-		if(signatureVerify())
+		if(!hashEnd() || signatureVerify())
 		{
+		  hashAbort();
 		  FlashZ::getInstance().abortz();
           sendCommandAnswer(STOP_OTA, SIGN_ERROR);
 		  deferCallback(invokeAfterAbortCallback);
@@ -194,8 +209,12 @@ void BLEOTABase::FWHandler(uint8_t* data, uint16_t len) {
 			if((_file_written+_block_size) == _file_size)
 				_final = true;
 			if (FlashZ::getInstance().writez(_block, _block_size, _final) == _block_size) {
-				if(_secure)
-					hashAdd(_block,_block_size);
+				if(_secure && !hashAdd(_block, _block_size)) {
+				  FlashZ::getInstance().abortz();
+				  sendFWAnswer(sector_index, START_ERROR);
+				  deferCallback(invokeAfterAbortCallback);
+				  return;
+				}
 			  _file_written += _block_size;
 			  sendFWAnswer(_expected_sector_index, ACK);
 			  _expected_sector_index++;
@@ -220,8 +239,12 @@ void BLEOTABase::FWHandler(uint8_t* data, uint16_t len) {
 				uint32_t to_write = _file_size - _file_written;
 				//only part of the block is signature
 				if (FlashZ::getInstance().writez(_block, to_write, true) == to_write) {
-				  if(_secure)
-				   hashAdd(_block,to_write);
+				  if(_secure && !hashAdd(_block, to_write)) {
+					FlashZ::getInstance().abortz();
+					sendFWAnswer(sector_index, START_ERROR);
+					deferCallback(invokeAfterAbortCallback);
+					return;
+				  }
 				  _file_written += to_write;
 				  //the rest of the block is the signature
 				  if(_signature_index < getSignatureLen())
@@ -257,21 +280,64 @@ void BLEOTABase::FWHandler(uint8_t* data, uint16_t len) {
   }
 }
 
-void BLEOTABase::hashBegin(void)
+bool BLEOTABase::hashBegin(void)
 {
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(4, 0, 0)
+	hashAbort();
+	psa_status_t status = psa_crypto_init();
+	if (status == PSA_SUCCESS)
+		status = psa_hash_setup(&_sha256_ctx, PSA_ALG_SHA_256);
+	if (status != PSA_SUCCESS) {
+		log_e("BLEOTA: SHA-256 initialization failed: %d", (int)status);
+		hashAbort();
+		return false;
+	}
+#else
 	mbedtls_sha256_free( &_sha256_ctx );
 	mbedtls_sha256_init( &_sha256_ctx );
 	mbedtls_sha256_starts( &_sha256_ctx, 0 );
+#endif
+	return true;
 }
 
-void BLEOTABase::hashAdd(const void *data, uint32_t len)
+bool BLEOTABase::hashAdd(const void *data, uint32_t len)
 {
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(4, 0, 0)
+	psa_status_t status = psa_hash_update(&_sha256_ctx, (const unsigned char *)data, len);
+	if (status != PSA_SUCCESS) {
+		log_e("BLEOTA: SHA-256 update failed: %d", (int)status);
+		hashAbort();
+		return false;
+	}
+#else
 	mbedtls_sha256_update( &_sha256_ctx, (const unsigned char *)data, len);
+#endif
+	return true;
 }
 
-void BLEOTABase::hashEnd(void)
+bool BLEOTABase::hashEnd(void)
 {
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(4, 0, 0)
+	size_t hash_len = 0;
+	psa_status_t status = psa_hash_finish(&_sha256_ctx, _hash, sizeof(_hash), &hash_len);
+	if (status != PSA_SUCCESS || hash_len != sizeof(_hash)) {
+		log_e("BLEOTA: SHA-256 finalization failed: %d, length: %u", (int)status, (unsigned)hash_len);
+		hashAbort();
+		return false;
+	}
+#else
 	mbedtls_sha256_finish( &_sha256_ctx, _hash );
+#endif
+	return true;
+}
+
+void BLEOTABase::hashAbort(void)
+{
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(4, 0, 0)
+	psa_status_t status = psa_hash_abort(&_sha256_ctx);
+	if (status != PSA_SUCCESS)
+		log_e("BLEOTA: SHA-256 abort failed: %d", (int)status);
+#endif
 }
 
 bool BLEOTABase::setKey(const char * key, uint32_t len)
@@ -279,6 +345,13 @@ bool BLEOTABase::setKey(const char * key, uint32_t len)
 	_key = key;
 	if(len < 256)
 		return true;
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(4, 0, 0)
+	psa_status_t status = psa_crypto_init();
+	if (status != PSA_SUCCESS) {
+		log_e("BLEOTA: PSA initialization failed: %d", (int)status);
+		return true;
+	}
+#endif
 	mbedtls_pk_free(&_pk_context);
 	mbedtls_pk_init(&_pk_context);
 	if (mbedtls_pk_parse_public_key( &_pk_context, (const unsigned char*)key, (size_t)(len + 1)) != 0 )
